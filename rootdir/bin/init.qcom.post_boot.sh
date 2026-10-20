@@ -4791,31 +4791,23 @@ esac
 
 case "$target" in
     "msmnile")
-	# Core control parameters for gold
-	echo 2 > /sys/devices/system/cpu/cpu4/core_ctl/min_cpus
-	echo 60 > /sys/devices/system/cpu/cpu4/core_ctl/busy_up_thres
-	echo 30 > /sys/devices/system/cpu/cpu4/core_ctl/busy_down_thres
-	echo 100 > /sys/devices/system/cpu/cpu4/core_ctl/offline_delay_ms
-	echo 3 > /sys/devices/system/cpu/cpu4/core_ctl/task_thres
-
-	# Core control parameters for gold+
-	echo 0 > /sys/devices/system/cpu/cpu7/core_ctl/min_cpus
-	echo 60 > /sys/devices/system/cpu/cpu7/core_ctl/busy_up_thres
-	echo 30 > /sys/devices/system/cpu/cpu7/core_ctl/busy_down_thres
-	echo 100 > /sys/devices/system/cpu/cpu7/core_ctl/offline_delay_ms
-	echo 1 > /sys/devices/system/cpu/cpu7/core_ctl/task_thres
-	# Controls how many more tasks should be eligible to run on gold CPUs
-	# w.r.t number of gold CPUs available to trigger assist (max number of
-	# tasks eligible to run on previous cluster minus number of CPUs in
-	# the previous cluster).
-	#
-	# Setting to 1 by default which means there should be at least
-	# 4 tasks eligible to run on gold cluster (tasks running on gold cores
-	# plus misfit tasks on silver cores) to trigger assitance from gold+.
-	echo 1 > /sys/devices/system/cpu/cpu7/core_ctl/nr_prev_assist_thresh
-
-	# Disable Core control on silver
+	# Core control parameters: keep ALL 8 cores online permanently (4 Silver + 3 Gold + 1 Prime)
 	echo 0 > /sys/devices/system/cpu/cpu0/core_ctl/enable
+	echo 0 > /sys/devices/system/cpu/cpu4/core_ctl/enable
+	echo 0 > /sys/devices/system/cpu/cpu7/core_ctl/enable
+	echo 4 > /sys/devices/system/cpu/cpu0/core_ctl/min_cpus
+	echo 3 > /sys/devices/system/cpu/cpu4/core_ctl/min_cpus
+	echo 1 > /sys/devices/system/cpu/cpu7/core_ctl/min_cpus
+	for cpu_idx in 0 1 2 3 4 5 6 7; do
+		echo 1 > /sys/devices/system/cpu/cpu${cpu_idx}/online
+	done
+
+	# Unlock permissions for user/tools to set max frequencies
+	chmod 0664 /sys/devices/system/cpu/cpu*/cpufreq/scaling_*
+	chmod 0664 /sys/devices/system/cpu/cpufreq/policy*/scaling_*
+	chmod 0664 /sys/class/kgsl/kgsl-3d0/devfreq/max_freq
+	chmod 0664 /sys/class/kgsl/kgsl-3d0/devfreq/min_freq
+	chmod 0664 /sys/class/kgsl/kgsl-3d0/max_gpuclk
 
 	# Setting b.L scheduler parameters
 	echo 95 95 > /proc/sys/kernel/sched_upmigrate
@@ -5762,3 +5754,14 @@ setprop persist.vendor.mmi.misc_dev_path $real_path
 # Bypass charging permissions for GameSpace and NoKontzzz Manager
 chmod 0666 /sys/class/power_supply/battery/input_suspend
 chmod 0666 /sys/devices/platform/soc/c440000.qcom,spmi/spmi-0/spmi0-02/c440000.qcom,spmi:qcom,pm8150b@2:qcom,qpnp-smb5/power_supply/battery/input_suspend
+
+# Enforce all 8 cores online and writable cpufreq/devfreq controls
+for i in 0 1 2 3 4 5 6 7; do
+    echo 1 > /sys/devices/system/cpu/cpu$i/online 2>/dev/null
+done
+chmod 0664 /sys/devices/system/cpu/cpu*/cpufreq/scaling_* 2>/dev/null
+chmod 0664 /sys/devices/system/cpu/cpufreq/policy*/scaling_* 2>/dev/null
+chmod 0664 /sys/class/kgsl/kgsl-3d0/devfreq/max_freq 2>/dev/null
+chmod 0664 /sys/class/kgsl/kgsl-3d0/devfreq/min_freq 2>/dev/null
+chmod 0664 /sys/class/kgsl/kgsl-3d0/max_gpuclk 2>/dev/null
+

@@ -52,7 +52,7 @@ persist.vendor.data.mode=concurrent
 
 # Perf
 ro.vendor.qti.core_ctl_max_cpu=4
-ro.vendor.qti.core_ctl_min_cpu=2
+ro.vendor.qti.core_ctl_min_cpu=4
 
 # SSR
 persist.vendor.ssr.restart_level=ALL_ENABLE

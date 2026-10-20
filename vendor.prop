@@ -192,7 +192,7 @@ persist.vendor.qfp=false
 ro.frp.pst=/dev/block/bootdevice/by-name/frp
 
 # FUSE
-persist.sys.fuse.passthrough.enable=true
+persist.sys.fuse.passthrough.enable=false
 
 # Gatekeeper
 vendor.gatekeeper.disable_spu=true
