@@ -213,15 +213,13 @@ SOONG_CONFIG_NAMESPACES += lineage_health
 SOONG_CONFIG_lineage_health += \
     charging_control_charging_path \
     charging_control_charging_enabled \
-    charging_control_charging_disabled \
-    charging_control_supports_toggle \
-    charging_control_supports_bypass
+    charging_control_charging_disabled
 
 SOONG_CONFIG_lineage_health_charging_control_charging_path := /sys/class/power_supply/battery/input_suspend
 SOONG_CONFIG_lineage_health_charging_control_charging_enabled := 0
 SOONG_CONFIG_lineage_health_charging_control_charging_disabled := 1
-SOONG_CONFIG_lineage_health_charging_control_supports_toggle := true
-SOONG_CONFIG_lineage_health_charging_control_supports_bypass := true
+$(call soong_config_set_bool,lineage_health,charging_control_supports_toggle,true)
+$(call soong_config_set_bool,lineage_health,charging_control_supports_bypass,true)
 
 # Treble
 BOARD_VNDK_VERSION := current
