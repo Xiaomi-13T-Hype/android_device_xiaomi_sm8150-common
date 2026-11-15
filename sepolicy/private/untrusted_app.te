@@ -1,0 +1,8 @@
+# Suppress noisy denials from banking/anti-root integrity scans (Mir Pay, Tinkoff, etc.)
+dontaudit untrusted_app_all {
+  proc_kallsyms
+  proc_keys
+  proc_modules
+}:file getattr;
+
+dontaudit untrusted_app_all selinuxfs:file read;

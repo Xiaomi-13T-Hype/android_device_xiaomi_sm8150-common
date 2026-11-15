@@ -80,6 +80,7 @@ BOARD_KERNEL_PAGESIZE := 4096
 BOARD_KERNEL_CMDLINE := androidboot.hardware=qcom androidboot.console=ttyMSM0 androidboot.memcg=1 lpm_levels.sleep_disabled=1 msm_rtb.filter=0x237 service_locator.enable=1 swiotlb=2048 loop.max_part=7 androidboot.usbcontroller=a600000.dwc3
 BOARD_KERNEL_CMDLINE += androidboot.fstab_suffix=qcom
 BOARD_KERNEL_CMDLINE += androidboot.init_fatal_reboot_target=recovery
+BOARD_KERNEL_CMDLINE += audit=0
 ifneq ($(TARGET_IS_LEGACY),true)
 BOARD_KERNEL_IMAGE_NAME := Image
 else
@@ -216,9 +217,9 @@ SOONG_CONFIG_lineage_health += \
     charging_control_supports_toggle \
     charging_control_supports_bypass
 
-SOONG_CONFIG_lineage_health_charging_control_charging_path := /sys/class/power_supply/battery/charging_enabled
-SOONG_CONFIG_lineage_health_charging_control_charging_enabled := 1
-SOONG_CONFIG_lineage_health_charging_control_charging_disabled := 0
+SOONG_CONFIG_lineage_health_charging_control_charging_path := /sys/class/power_supply/battery/input_suspend
+SOONG_CONFIG_lineage_health_charging_control_charging_enabled := 0
+SOONG_CONFIG_lineage_health_charging_control_charging_disabled := 1
 SOONG_CONFIG_lineage_health_charging_control_supports_toggle := true
 SOONG_CONFIG_lineage_health_charging_control_supports_bypass := true
 

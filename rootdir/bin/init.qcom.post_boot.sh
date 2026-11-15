@@ -563,8 +563,8 @@ function configure_zram_parameters() {
         let zRamSizeMB=4096
     fi
 
-    if [ "$low_ram" == "true" ]; then
-        echo lz4 > /sys/block/zram0/comp_algorithm
+    if [ -f /sys/block/zram0/comp_algorithm ]; then
+        echo lz4 > /sys/block/zram0/comp_algorithm 2>/dev/null || echo lzo-rle > /sys/block/zram0/comp_algorithm 2>/dev/null
     fi
 
     if [ -f /sys/block/zram0/disksize ]; then
@@ -5754,6 +5754,10 @@ setprop persist.vendor.mmi.misc_dev_path $real_path
 # Bypass charging permissions for GameSpace and NoKontzzz Manager
 chmod 0666 /sys/class/power_supply/battery/input_suspend
 chmod 0666 /sys/devices/platform/soc/c440000.qcom,spmi/spmi-0/spmi0-02/c440000.qcom,spmi:qcom,pm8150b@2:qcom,qpnp-smb5/power_supply/battery/input_suspend
+chmod 0666 /sys/class/power_supply/battery/charging_enabled
+chmod 0666 /sys/devices/platform/soc/c440000.qcom,spmi/spmi-0/spmi0-02/c440000.qcom,spmi:qcom,pm8150b@2:qcom,qpnp-smb5/power_supply/battery/charging_enabled
+chmod 0666 /sys/class/power_supply/battery/battery_charging_enabled
+chmod 0666 /sys/devices/platform/soc/c440000.qcom,spmi/spmi-0/spmi0-02/c440000.qcom,spmi:qcom,pm8150b@2:qcom,qpnp-smb5/power_supply/battery/battery_charging_enabled
 
 # Enforce all 8 cores online and writable cpufreq/devfreq controls
 for i in 0 1 2 3 4 5 6 7; do
