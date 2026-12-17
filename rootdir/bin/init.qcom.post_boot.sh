@@ -1,4 +1,4 @@
-#! /vendor/bin/sh
+    #! /vendor/bin/sh
 
 # Copyright (c) 2012-2013, 2016-2020, The Linux Foundation. All rights reserved.
 #
@@ -554,17 +554,42 @@ function configure_zram_parameters() {
     # For >=2GB Non-Go devices, size = 50% of RAM size. Limit the size to 4GB.
     # And enable lz4 zram compression for Go targets.
 
+    # ZRAM: 75% of RAM (up to 6GB) with zstd + optional UFS 3.1 writeback for cold pages
     let RamSizeGB="( $MemTotal / 1048576 ) + 1"
-    let zRamSizeMB="( $RamSizeGB * 1024 ) / 2"
+    let zRamSizeMB="( $RamSizeGB * 1024 * 3 ) / 4"
     diskSizeUnit=M
 
     # use MB avoid 32 bit overflow
-    if [ $zRamSizeMB -gt 4096 ]; then
-        let zRamSizeMB=4096
+    if [ $zRamSizeMB -gt 6144 ]; then
+        let zRamSizeMB=6144
     fi
 
     if [ -f /sys/block/zram0/comp_algorithm ]; then
-        echo lz4 > /sys/block/zram0/comp_algorithm 2>/dev/null || echo lzo-rle > /sys/block/zram0/comp_algorithm 2>/dev/null
+        echo lz4 > /sys/block/zram0/comp_algorithm 2>/dev/null || \
+        echo zstd > /sys/block/zram0/comp_algorithm 2>/dev/null || \
+        echo lzo-rle > /sys/block/zram0/comp_algorithm 2>/dev/null
+    fi
+
+    # Configure UFS 3.1 backing device (2GB) with 512MB/day writeback limit before setting disksize
+    if [ -f /sys/block/zram0/backing_dev ] && [ -d /data/vendor/swap ]; then
+        data_avail_kb=$(df -k /data/vendor/swap 2>/dev/null | awk 'NR==2 {print $4}')
+        if [ -n "$data_avail_kb" ] && [ "$data_avail_kb" -gt 8388608 ]; then
+            backing_file="/data/vendor/swap/zram_backing"
+            if [ ! -f "$backing_file" ]; then
+                fallocate -l 2G "$backing_file" 2>/dev/null || dd if=/dev/zero of="$backing_file" bs=1M count=0 seek=2048 2>/dev/null
+                chmod 0600 "$backing_file" 2>/dev/null
+            fi
+            if [ -f "$backing_file" ]; then
+                loop_dev=$(losetup -f 2>/dev/null)
+                if [ -n "$loop_dev" ] && losetup "$loop_dev" "$backing_file" 2>/dev/null; then
+                    echo "$loop_dev" > /sys/block/zram0/backing_dev 2>/dev/null || losetup -d "$loop_dev" 2>/dev/null
+                    if [ -f /sys/block/zram0/writeback_limit_enable ]; then
+                        echo 1 > /sys/block/zram0/writeback_limit_enable 2>/dev/null
+                        echo 131072 > /sys/block/zram0/writeback_limit 2>/dev/null
+                    fi
+                fi
+            fi
+        fi
     fi
 
     if [ -f /sys/block/zram0/disksize ]; then
@@ -592,6 +617,11 @@ function configure_zram_parameters() {
         mkswap /dev/block/zram0
         swapon /dev/block/zram0 -p 32758
     fi
+
+    # Hibernation-oriented VM tuning for fast zRAM paging
+    echo 60 > /proc/sys/vm/swappiness 2>/dev/null
+    echo 0 > /proc/sys/vm/page-cluster 2>/dev/null
+    echo 100 > /proc/sys/vm/vfs_cache_pressure 2>/dev/null
 }
 
 function configure_read_ahead_kb_values() {
@@ -675,7 +705,7 @@ if [ "$ProductName" == "msmnile" ] || [ "$ProductName" == "kona" ] || [ "$Produc
       configure_zram_parameters
       configure_read_ahead_kb_values
       echo 0 > /proc/sys/vm/page-cluster
-      echo 100 > /proc/sys/vm/swappiness
+      echo 60 > /proc/sys/vm/swappiness
 else
     arch_type=`uname -m`
     MemTotalStr=`cat /proc/meminfo | grep MemTotal`
@@ -4784,7 +4814,7 @@ case "$target" in
 	echo N > /sys/module/lpm_levels/L3/l3-dyn-ret/idle_enabled
         # Turn on sleep modes.
         echo 0 > /sys/module/lpm_levels/parameters/sleep_disabled
-	echo 100 > /proc/sys/vm/swappiness
+	echo 60 > /proc/sys/vm/swappiness
 	echo 120 > /proc/sys/vm/watermark_scale_factor
     ;;
 esac

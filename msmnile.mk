@@ -397,6 +397,7 @@ PRODUCT_PACKAGES += \
 
 # Compat
 PRODUCT_PACKAGES += \
+    libdmabufheap.vendor \
     libstagefright_foundation-v33 \
     libstagefright_foundation-v33.vendor
 

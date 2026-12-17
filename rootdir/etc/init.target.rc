@@ -160,6 +160,7 @@ on boot
     write /dev/cpuset/system-background/cpus 0-7
 
     chown system system /sys/class/thermal/thermal_message/sconfig
+    write /sys/class/thermal/thermal_message/sconfig 20
 
     # KGSL Adreno GPU control for GameSpace
     chown system system /sys/class/kgsl/kgsl-3d0/min_clock_mhz
