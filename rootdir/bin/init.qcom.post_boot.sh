@@ -1,4 +1,4 @@
-    #! /vendor/bin/sh
+#!/vendor/bin/sh
 
 # Copyright (c) 2012-2013, 2016-2020, The Linux Foundation. All rights reserved.
 #
@@ -543,6 +543,20 @@ function sdm660_sched_schedutil_dcvs() {
 target=`getprop ro.board.platform`
 
 function configure_zram_parameters() {
+    # Guard against overwriting an already-active fstab zram0 swap (and wasting 2GB on zram_backing)
+    if grep -q '^/dev/block/zram0 ' /proc/swaps 2>/dev/null; then
+        if [ -e /sys/kernel/slab/zs_handle ]; then
+            echo 0 > /sys/kernel/slab/zs_handle/store_user
+        fi
+        if [ -e /sys/kernel/slab/zspage ]; then
+            echo 0 > /sys/kernel/slab/zspage/store_user
+        fi
+        echo 60 > /proc/sys/vm/swappiness 2>/dev/null
+        echo 0 > /proc/sys/vm/page-cluster 2>/dev/null
+        echo 100 > /proc/sys/vm/vfs_cache_pressure 2>/dev/null
+        return
+    fi
+
     MemTotalStr=`cat /proc/meminfo | grep MemTotal`
     MemTotal=${MemTotalStr:16:8}
 
@@ -823,9 +837,9 @@ else
     echo 0 > /sys/module/vmpressure/parameters/allocstall_threshold
     echo 100 > /proc/sys/vm/swappiness
 
-    # Disable wsf for all targets beacause we are using efk.
-    # wsf Range : 1..1000 So set to bare minimum value 1.
-    echo 10 > /proc/sys/vm/watermark_scale_factor
+    # 8 GB device with heavy background load: a tiny watermark gap (10 = 0.1%) wakes kswapd
+    # too late and pushes apps into direct reclaim (UI stalls). Keep a ~0.8% gap.
+    echo 80 > /proc/sys/vm/watermark_scale_factor
 
     configure_zram_parameters
 
@@ -4839,54 +4853,57 @@ case "$target" in
 	chmod 0664 /sys/class/kgsl/kgsl-3d0/devfreq/min_freq
 	chmod 0664 /sys/class/kgsl/kgsl-3d0/max_gpuclk
 
-	# Setting b.L scheduler parameters
-	echo 95 95 > /proc/sys/kernel/sched_upmigrate
-	echo 85 85 > /proc/sys/kernel/sched_downmigrate
-	echo 100 > /proc/sys/kernel/sched_group_upmigrate
-	echo 10 > /proc/sys/kernel/sched_group_downmigrate
+	# Setting b.L scheduler parameters (tuned for 120/130 Hz UI migration)
+	echo 80 85 > /proc/sys/kernel/sched_upmigrate
+	echo 65 70 > /proc/sys/kernel/sched_downmigrate
+	echo 85 > /proc/sys/kernel/sched_group_upmigrate
+	echo 65 > /proc/sys/kernel/sched_group_downmigrate
 	echo 1 > /proc/sys/kernel/sched_walt_rotate_big_tasks
 
-	# cpuset parameters
+	# cpuset & schedtune parameters
 	echo 0-2     > /dev/cpuset/background/cpus
 	echo 0-3     > /dev/cpuset/system-background/cpus
 	echo 4-7     > /dev/cpuset/foreground/boost/cpus
 	echo 0-2,4-7 > /dev/cpuset/foreground/cpus
 	echo 0-7     > /dev/cpuset/top-app/cpus
+	echo 1       > /dev/stune/top-app/schedtune.prefer_idle
+	echo 5       > /dev/stune/top-app/schedtune.boost
+	echo 1       > /dev/stune/foreground/schedtune.prefer_idle
 
 	# Turn off scheduler boost at the end
 	echo 0 > /proc/sys/kernel/sched_boost
 
 	# configure governor settings for silver cluster
 	echo "schedutil" > /sys/devices/system/cpu/cpufreq/policy0/scaling_governor
-	echo 0 > /sys/devices/system/cpu/cpufreq/policy0/schedutil/up_rate_limit_us
-        echo 0 > /sys/devices/system/cpu/cpufreq/policy0/schedutil/down_rate_limit_us
+	echo 500 > /sys/devices/system/cpu/cpufreq/policy0/schedutil/up_rate_limit_us
+	echo 20000 > /sys/devices/system/cpu/cpufreq/policy0/schedutil/down_rate_limit_us
 	echo 1209600 > /sys/devices/system/cpu/cpufreq/policy0/schedutil/hispeed_freq
 	echo 576000 > /sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq
 	echo 1 > /sys/devices/system/cpu/cpufreq/policy0/schedutil/pl
 
 	# configure governor settings for gold cluster
 	echo "schedutil" > /sys/devices/system/cpu/cpufreq/policy4/scaling_governor
-	echo 0 > /sys/devices/system/cpu/cpufreq/policy4/schedutil/up_rate_limit_us
-        echo 0 > /sys/devices/system/cpu/cpufreq/policy0/schedutil/down_rate_limit_us
+	echo 500 > /sys/devices/system/cpu/cpufreq/policy4/schedutil/up_rate_limit_us
+	echo 20000 > /sys/devices/system/cpu/cpufreq/policy4/schedutil/down_rate_limit_us
 	echo 1612800 > /sys/devices/system/cpu/cpufreq/policy4/schedutil/hispeed_freq
 	echo 1 > /sys/devices/system/cpu/cpufreq/policy4/schedutil/pl
 
 	# configure governor settings for gold+ cluster
 	echo "schedutil" > /sys/devices/system/cpu/cpufreq/policy7/scaling_governor
-	echo 0 > /sys/devices/system/cpu/cpufreq/policy7/schedutil/up_rate_limit_us
-        echo 0 > /sys/devices/system/cpu/cpufreq/policy0/schedutil/down_rate_limit_us
+	echo 500 > /sys/devices/system/cpu/cpufreq/policy7/schedutil/up_rate_limit_us
+	echo 20000 > /sys/devices/system/cpu/cpufreq/policy7/schedutil/down_rate_limit_us
 	echo 1612800 > /sys/devices/system/cpu/cpufreq/policy7/schedutil/hispeed_freq
 	echo 1 > /sys/devices/system/cpu/cpufreq/policy7/schedutil/pl
 
-	# configure input boost settings
-	echo "0:1324800" > /sys/module/cpu_boost/parameters/input_boost_freq
+	# configure input boost settings (Silver + Gold cluster for instant touch frame 0)
+	echo "0:1324800 4:1612800" > /sys/module/cpu_boost/parameters/input_boost_freq
 	echo 120 > /sys/module/cpu_boost/parameters/input_boost_ms
         echo "0:1785600 1:0 2:0 3:0 4:2419200 5:0 6:0 7:2956800" > /sys/module/cpu_boost/parameters/powerkey_input_boost_freq
         echo 400 > /sys/module/cpu_boost/parameters/powerkey_input_boost_ms
 
-	# Disable wsf, beacause we are using efk.
-	# wsf Range : 1..1000 So set to bare minimum value 1.
-        echo 1 > /proc/sys/vm/watermark_scale_factor
+	# Proactive kswapd watermark headroom so UI/Zygote allocations avoid direct reclaim stalls
+        echo 60 > /proc/sys/vm/swappiness
+        echo 80 > /proc/sys/vm/watermark_scale_factor
 
         # Enable oom_reaper
 	if [ -f /sys/module/lowmemorykiller/parameters/oom_reaper ]; then
@@ -4910,7 +4927,7 @@ case "$target" in
 		echo 0 > $cpubw/bw_hwmon/guard_band_mbps
 		echo 250 > $cpubw/bw_hwmon/up_scale
 		echo 1600 > $cpubw/bw_hwmon/idle_mbps
-		echo 14236 > $cpubw/max_freq
+		echo 15258 > $cpubw/max_freq
                 echo 40 > $cpubw/polling_interval
 	    done
 
@@ -4926,7 +4943,7 @@ case "$target" in
 		echo 0 > $llccbw/bw_hwmon/guard_band_mbps
 		echo 250 > $llccbw/bw_hwmon/up_scale
 		echo 1600 > $llccbw/bw_hwmon/idle_mbps
-		echo 6881 > $llccbw/max_freq
+		echo 7980 > $llccbw/max_freq
                 echo 40 > $llccbw/polling_interval
 	    done
 

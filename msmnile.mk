@@ -253,8 +253,8 @@ PRODUCT_PACKAGES += \
     ipacm \
     IPACM_cfg.xml
 
-# Kernel
-PRODUCT_ENABLE_UFFD_GC := true
+# Kernel (Linux 4.14 lacks UFFDIO_CONTINUE / minor-fault userfaultfd; keep false so dex2oat emits Baker Read Barriers for ConcurrentCopying GC)
+PRODUCT_ENABLE_UFFD_GC := false
 PRODUCT_SET_DEBUGFS_RESTRICTIONS := true
 
 # Lights

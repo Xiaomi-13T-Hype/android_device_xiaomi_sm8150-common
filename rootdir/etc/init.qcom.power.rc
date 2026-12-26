@@ -43,16 +43,21 @@ on property:sys.boot_completed=1
     # Otherwise, contiguous discards can be merged
     write /sys/block/sda/queue/discard_max_bytes 134217728
 
-    # Back to default VM settings
+    # Back to default VM settings + proactive kswapd headroom for 8 GB / 130 Hz UI
     write /proc/sys/vm/dirty_expire_centisecs 3000
     write /proc/sys/vm/dirty_background_ratio 10
+    write /proc/sys/vm/watermark_scale_factor 80
 
-    # Setup runtime cpusets
+    # Setup runtime cpusets (keep Gold + Prime available to foreground, 3 Silver for background)
     write /dev/cpuset/top-app/cpus 0-7
-    write /dev/cpuset/foreground/cpus 0-3,5-6
-    write /dev/cpuset/background/cpus 0-1
+    write /dev/cpuset/foreground/cpus 0-2,4-7
+    write /dev/cpuset/background/cpus 0-2
     write /dev/cpuset/system-background/cpus 0-3
     write /dev/cpuset/restricted/cpus 0-3
+
+    # WALT migration thresholds tuned for responsive 130 Hz UI/RenderThread placement
+    write /proc/sys/kernel/sched_upmigrate "80 85"
+    write /proc/sys/kernel/sched_downmigrate "65 70"
 
     # Setup runtime blkio
     # value for group_idle is us

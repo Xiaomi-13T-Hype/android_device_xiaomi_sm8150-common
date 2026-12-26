@@ -14,6 +14,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import hashlib
 import os
 import sys
 import tempfile
@@ -209,28 +210,72 @@ def GetTopDir(info=None):
 
   return None
 
+def _ZipEntrySha256(zip_file, entry_name):
+  if zip_file is None or entry_name not in zip_file.namelist():
+    return None
+  return hashlib.sha256(zip_file.read(entry_name)).hexdigest()
+
+def _IncrementalChanges(info):
+  """Return (boot_changed, dtbo_changed) comparing source_zip and target_zip."""
+  src_zip = getattr(info, "source_zip", None)
+  dst_zip = getattr(info, "target_zip", None) or getattr(info, "input_zip", None)
+  if src_zip is None or dst_zip is None:
+    return (True, True)
+  boot_changed = _ZipEntrySha256(src_zip, "IMAGES/boot.img") != _ZipEntrySha256(dst_zip, "IMAGES/boot.img")
+  dtbo_changed = _ZipEntrySha256(src_zip, "IMAGES/dtbo.img") != _ZipEntrySha256(dst_zip, "IMAGES/dtbo.img")
+  return (boot_changed, dtbo_changed)
+
 def FullOTA_InstallBegin(info):
-  OTA_InstallBegin(info)
+  OTA_InstallBegin(info, ask_display=True, ask_gpu=True)
+  return
+
+def _StripBootPatchCommands(info):
+  """Remove generated SHA1 patch checks/patches targeting /boot so custom
+  675MHz/692MHz or SukiSU-patched boot images never abort incremental OTA."""
+  if not hasattr(info, "script") or not hasattr(info.script, "script"):
+    return
+  filtered = []
+  removed = 0
+  for cmd in info.script.script:
+    if (
+        ("by-name/boot" in cmd and ("patch_partition" in cmd or "apply_patch" in cmd or "boot.img.p" in cmd))
+        or ("boot.img.p" in cmd)
+        or ('"boot.img"' in cmd and "package_extract_file" in cmd)
+    ):
+      removed += 1
+      continue
+    filtered.append(cmd)
+  if removed:
+    print("Lunaris AOSP: Stripped %d strict /boot patch command(s) for selector compatibility." % removed)
+    info.script.script = filtered
+
+def IncrementalOTA_VerifyEnd(info):
+  _StripBootPatchCommands(info)
   return
 
 def IncrementalOTA_InstallBegin(info):
-  OTA_InstallBegin(info)
+  boot_changed, dtbo_changed = _IncrementalChanges(info)
+  if not boot_changed and not dtbo_changed:
+    print("Lunaris AOSP: Incremental OTA — boot.img and dtbo.img unchanged, skipping selector and preserving user choice.")
+    return
+  OTA_InstallBegin(info, ask_display=dtbo_changed, ask_gpu=boot_changed)
   return
 
 def FullOTA_InstallEnd(info):
-  OTA_InstallEnd(info)
+  OTA_InstallEnd(info, is_incremental=False)
   return
 
 def IncrementalOTA_InstallEnd(info):
-  OTA_InstallEnd(info)
+  OTA_InstallEnd(info, is_incremental=True)
   return
 
 def AddImage(info, basename, dest):
   path = "IMAGES/" + basename
-  if path not in info.input_zip.namelist():
+  z = getattr(info, "target_zip", None) or getattr(info, "input_zip", None)
+  if z is None or path not in z.namelist():
     return
 
-  data = info.input_zip.read(path)
+  data = z.read(path)
   common.ZipWriteStr(info.output_zip, basename, data)
   info.script.AppendExtra('package_extract_file("%s", "%s");' % (basename, dest))
 
@@ -240,7 +285,7 @@ def AddFileToZip(info, src_path, dest_name):
     return True
   return False
 
-def OTA_InstallBegin(info):
+def OTA_InstallBegin(info, ask_display=True, ask_gpu=True):
   top_dir = GetTopDir(info)
   script_data = None
 
@@ -262,8 +307,50 @@ def OTA_InstallBegin(info):
   info.script.AppendExtra('run_program("/tmp/lunaris/lunaris_config.sh");')
   return
 
-def OTA_InstallEnd(info):
+def _GenerateBoot675(info, target_zip, top_dir, boot_675_prebuilt):
+  if "IMAGES/boot.img" in target_zip.namelist() and top_dir:
+    try:
+      mod_path = os.path.join(top_dir, "device", "xiaomi", "sm8150-common", "installer", "generate_boot_675.py")
+      if os.path.exists(mod_path):
+        print("Lunaris AOSP: Generating dynamic 675MHz GPU boot image from IMAGES/boot.img...")
+        spec = importlib.util.spec_from_file_location("generate_boot_675", mod_path)
+        gen_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gen_mod)
+
+        with tempfile.TemporaryDirectory(prefix="ota_boot_") as tmp_ota:
+          src_boot = os.path.join(tmp_ota, "boot.img")
+          dst_boot = os.path.join(tmp_ota, "boot_675.img")
+          with open(src_boot, "wb") as f:
+            f.write(target_zip.read("IMAGES/boot.img"))
+          gen_mod.generate_boot_675(src_boot, dst_boot, top_dir=top_dir)
+          if os.path.exists(dst_boot) and os.path.getsize(dst_boot) > 0:
+            AddFileToZip(info, dst_boot, "boot_675.img")
+            print("Lunaris AOSP: Successfully generated and added dynamic boot_675.img")
+            return True
+    except Exception as e:
+      print("Notice: Dynamic boot_675 generation skipped: %s" % e)
+
+  if boot_675_prebuilt and os.path.exists(boot_675_prebuilt):
+    print("Lunaris AOSP: Using prebuilt boot_675.img fallback...")
+    AddFileToZip(info, boot_675_prebuilt, "boot_675.img")
+    return True
+  return False
+
+def OTA_InstallEnd(info, is_incremental=False):
   info.script.Print("Patching firmware & hardware configuration...")
+
+  target_zip = getattr(info, "target_zip", None) or getattr(info, "input_zip", None)
+  if is_incremental:
+    _StripBootPatchCommands(info)
+    boot_changed, dtbo_changed = _IncrementalChanges(info)
+  else:
+    boot_changed, dtbo_changed = (True, True)
+
+  if is_incremental and not boot_changed and not dtbo_changed:
+    info.script.Print("Keeping existing boot/dtbo configuration (unchanged in delta).")
+    AddImage(info, "vbmeta.img", "/dev/block/by-name/vbmeta")
+    AddImage(info, "vbmeta_system.img", "/dev/block/bootdevice/by-name/vbmeta_system")
+    return
 
   top_dir = GetTopDir(info)
   vayu_prebuilt = None
@@ -277,45 +364,12 @@ def OTA_InstallEnd(info):
   has_vayu_selector = dtbo_120 and dtbo_130 and os.path.exists(dtbo_120) and os.path.exists(dtbo_130)
 
   if has_vayu_selector:
-    # 1. Package both DTBO options
-    print("Lunaris AOSP: Packaging 120Hz and 130Hz DTBO images into OTA package...")
-    AddFileToZip(info, dtbo_120, "dtbo_120.img")
-    AddFileToZip(info, dtbo_130, "dtbo_130.img")
-
-    # 2. Package stock 675MHz boot image
-    has_boot_675 = False
-
-    # Attempt dynamic generation from current build's IMAGES/boot.img
-    if "IMAGES/boot.img" in info.input_zip.namelist() and top_dir:
-      try:
-        mod_path = os.path.join(top_dir, "device", "xiaomi", "sm8150-common", "installer", "generate_boot_675.py")
-        if os.path.exists(mod_path):
-          print("Lunaris AOSP: Generating dynamic 675MHz GPU boot image from IMAGES/boot.img...")
-          spec = importlib.util.spec_from_file_location("generate_boot_675", mod_path)
-          gen_mod = importlib.util.module_from_spec(spec)
-          spec.loader.exec_module(gen_mod)
-
-          with tempfile.TemporaryDirectory(prefix="ota_boot_") as tmp_ota:
-            src_boot = os.path.join(tmp_ota, "boot.img")
-            dst_boot = os.path.join(tmp_ota, "boot_675.img")
-            with open(src_boot, "wb") as f:
-              f.write(info.input_zip.read("IMAGES/boot.img"))
-            gen_mod.generate_boot_675(src_boot, dst_boot, top_dir=top_dir)
-            if os.path.exists(dst_boot) and os.path.getsize(dst_boot) > 0:
-              AddFileToZip(info, dst_boot, "boot_675.img")
-              has_boot_675 = True
-              print("Lunaris AOSP: Successfully generated and added dynamic boot_675.img")
-      except Exception as e:
-        print("Notice: Dynamic boot_675 generation skipped: %s" % e)
-
-    # Fallback to prebuilt boot_675.img
-    if not has_boot_675 and boot_675_prebuilt and os.path.exists(boot_675_prebuilt):
-      print("Lunaris AOSP: Using prebuilt boot_675.img fallback...")
-      AddFileToZip(info, boot_675_prebuilt, "boot_675.img")
-      has_boot_675 = True
-
-    # 3. Flashing DTBO based on user choice in Recovery
-    info.script.AppendExtra("""ifelse(file_getprop("/tmp/lunaris_choice.prop", "display_hz") == "130",
+    # 1. Package and flash DTBO options when full OTA or when dtbo changed in incremental OTA
+    if dtbo_changed:
+      print("Lunaris AOSP: Packaging 120Hz and 130Hz DTBO images into OTA package...")
+      AddFileToZip(info, dtbo_120, "dtbo_120.img")
+      AddFileToZip(info, dtbo_130, "dtbo_130.img")
+      info.script.AppendExtra("""ifelse(file_getprop("/tmp/lunaris_choice.prop", "display_hz") == "130",
   (
     ui_print(">> Flashing Overclocked 130Hz DTBO...");
     package_extract_file("dtbo_130.img", "/dev/block/bootdevice/by-name/dtbo");
@@ -325,12 +379,31 @@ def OTA_InstallEnd(info):
     package_extract_file("dtbo_120.img", "/dev/block/bootdevice/by-name/dtbo");
   )
 );""")
+    else:
+      info.script.Print("Keeping existing DTBO (unchanged in delta).")
 
-    # 4. Flashing Boot image based on user choice in Recovery
-    # Note: boot.img (692MHz) was already flashed during WriteRawImage.
-    # If user selected 675MHz stock, we flash boot_675.img over /boot.
-    if has_boot_675:
-      info.script.AppendExtra("""ifelse(file_getprop("/tmp/lunaris_choice.prop", "gpu_clock") == "675",
+    # 2. Package and flash Boot image options when full OTA or when boot changed in incremental OTA
+    if boot_changed:
+      has_boot_675 = _GenerateBoot675(info, target_zip, top_dir, boot_675_prebuilt)
+      if is_incremental and "IMAGES/boot.img" in target_zip.namelist():
+        if "boot.img" not in info.output_zip.namelist():
+          common.ZipWriteStr(info.output_zip, "boot.img", target_zip.read("IMAGES/boot.img"))
+        if has_boot_675:
+          info.script.AppendExtra("""ifelse(file_getprop("/tmp/lunaris_choice.prop", "gpu_clock") == "675",
+  (
+    ui_print(">> Flashing Stock 675MHz GPU Boot Image...");
+    package_extract_file("boot_675.img", "/dev/block/bootdevice/by-name/boot");
+  ),
+  (
+    ui_print(">> Flashing Overclocked 692MHz GPU Boot Image...");
+    package_extract_file("boot.img", "/dev/block/bootdevice/by-name/boot");
+  )
+);""")
+        else:
+          info.script.AppendExtra('package_extract_file("boot.img", "/dev/block/bootdevice/by-name/boot");')
+      elif has_boot_675:
+        # In full OTA, boot.img (692MHz) was already flashed during WriteRawImage.
+        info.script.AppendExtra("""ifelse(file_getprop("/tmp/lunaris_choice.prop", "gpu_clock") == "675",
   (
     ui_print(">> Flashing Stock 675MHz GPU Boot Image...");
     package_extract_file("boot_675.img", "/dev/block/bootdevice/by-name/boot");
@@ -339,12 +412,15 @@ def OTA_InstallEnd(info):
     ui_print(">> Keeping Overclocked 692MHz GPU Boot Image...");
   )
 );""")
+    else:
+      info.script.Print("Keeping existing boot image (unchanged in delta).")
 
-    # 5. Cleanup temporary selector files
+    # 3. Cleanup temporary selector files
     info.script.AppendExtra('delete_recursive("/tmp/lunaris");')
     info.script.AppendExtra('delete("/tmp/lunaris_choice.prop");')
   else:
-    AddImage(info, "dtbo.img", "/dev/block/bootdevice/by-name/dtbo")
+    if dtbo_changed:
+      AddImage(info, "dtbo.img", "/dev/block/bootdevice/by-name/dtbo")
 
   AddImage(info, "vbmeta.img", "/dev/block/by-name/vbmeta")
   AddImage(info, "vbmeta_system.img", "/dev/block/bootdevice/by-name/vbmeta_system")

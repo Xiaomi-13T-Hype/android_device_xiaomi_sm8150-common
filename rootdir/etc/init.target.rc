@@ -406,8 +406,8 @@ on property:persist.sys.miui_optimization=false
     write /dev/stune/top-app/schedtune.boost 100
 
 on property:persist.sys.miui_optimization=true
-    write /dev/stune/top-app/schedtune.prefer_idle 0
-    write /dev/stune/top-app/schedtune.boost 0
+    write /dev/stune/top-app/schedtune.prefer_idle 1
+    write /dev/stune/top-app/schedtune.boost 5
 
 service mi-serial-sh /vendor/bin/init.mi.serial.sh
     class late_start
